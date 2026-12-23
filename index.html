@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- La página no puede enviar datos a ningún servidor: solo se permiten las tipografías de Google Fonts. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; img-src 'self' data:; media-src blob:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#FAF9F5">
@@ -39,7 +39,7 @@ h1,h2,h3{font-family:var(--serif);color:var(--forest);font-weight:600;line-heigh
 #app{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;
   padding:calc(56px + env(safe-area-inset-top)) 20px calc(72px + env(safe-area-inset-bottom));
   cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-#music{position:fixed;top:calc(10px + env(safe-area-inset-top));right:14px;z-index:5;min-height:40px;padding:0 8px;font-size:.72rem;letter-spacing:.06em;color:var(--soft)}
+#music{position:fixed;top:calc(10px + env(safe-area-inset-top));right:14px;z-index:5;min-height:42px;padding:0 16px;font-size:.75rem;letter-spacing:.04em;color:var(--forest);background:var(--mint);border:1px solid var(--mint-line);border-radius:30px}
 
 /* ---------- sobre ---------- */
 .intro h1{font-size:clamp(2.4rem,10vw,3.4rem)}
@@ -108,7 +108,8 @@ h1,h2,h3{font-family:var(--serif);color:var(--forest);font-weight:600;line-heigh
 </head>
 <body>
 
-<button type="button" id="music" aria-pressed="false">Música</button>
+<audio id="song" src="musica.mp3" loop preload="auto" playsinline></audio>
+<button type="button" id="music" aria-pressed="false">Escuchar música</button>
 <main id="app"></main>
 <nav class="controls" id="controls" hidden>
   <button type="button" id="back">Anterior</button>
@@ -269,53 +270,28 @@ document.getElementById('print').innerHTML = '<h1>Un Nuevo Comienzo · Reflexió
   return '<section><h2>' + (bi+1) + '. ' + b.title + '</h2>' + b.questions.map(function(q){ return '<p>' + q + '</p>'; }).join('') + '</section>';
 }).join('');
 
-/* ---------- música ambiental ----------
-   Se genera aquí mismo como un archivo de audio y se reproduce con <audio>:
-   en iPhone este tipo de reproducción suena aunque el teléfono esté en silencio. */
-var player = null, playing = false;
-function makeMusic(){
-  var rate = 22050, step = 8, chords = [[261.63,329.63,392.00,493.88],[220.00,329.63,392.00,523.25],[174.61,261.63,329.63,440.00],[196.00,293.66,392.00,493.88]];
-  var len = rate * step * chords.length, data = new Float32Array(len);
-  function tone(freq, start, length, peak, attack){
-    var from = Math.round(start * rate), count = Math.round(length * rate), rise = attack * rate;
-    for(var i = 0; i < count; i++){
-      var env = i < rise ? i / rise : (count - i) / (count - rise);
-      data[(from + i) % len] += Math.sin(2 * Math.PI * freq * i / rate) * peak * env;   /* el final enlaza con el inicio */
-    }
-  }
-  chords.forEach(function(chord, c){
-    chord.forEach(function(f){ tone(f, c * step, 10.5, .16, 2.5); });
-    [1.2, 3.6, 5.8].forEach(function(off, k){ tone(chord[(k + c) % 4] * 2, c * step + off, 3.2, .1, .06); });
-  });
-  var max = 0, i;
-  for(i = 0; i < len; i++) max = Math.max(max, Math.abs(data[i]));
-  var view = new DataView(new ArrayBuffer(44 + len * 2));
-  function text(at, t){ for(var j = 0; j < t.length; j++) view.setUint8(at + j, t.charCodeAt(j)); }
-  text(0,'RIFF'); view.setUint32(4, 36 + len * 2, true); text(8,'WAVEfmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36,'data'); view.setUint32(40, len * 2, true);
-  for(i = 0; i < len; i++) view.setInt16(44 + i * 2, data[i] / max * .6 * 32767, true);
-  return URL.createObjectURL(new Blob([view], {type:'audio/wav'}));
-}
+/* ---------- música ambiental ---------- */
+var player = document.getElementById('song'), playing = false;
 function toggleMusic(){
-  if(!player){ player = new Audio(makeMusic()); player.loop = true; }
-  playing = !playing;
-  if(playing){
-    var started = player.play();
-    if(started) started.catch(function(){ playing = false; syncMusic(); });
-  } else player.pause();
-  syncMusic();
+  if(!player.paused){ player.pause(); playing = false; syncMusic(); return; }
+  /* iOS 16.4 o posterior: sonar aunque el teléfono esté en silencio */
+  try{ if(navigator.audioSession) navigator.audioSession.type = 'playback'; }catch(e){}
+  playing = true; syncMusic();
+  if(player.error) player.load();
+  var started = player.play();
+  if(started) started.catch(function(){
+    playing = false; syncMusic();
+    document.getElementById('music').textContent = 'No se pudo reproducir. Toca otra vez';
+  });
 }
 function syncMusic(){
   var b = document.getElementById('music');
   b.setAttribute('aria-pressed', String(playing));
-  b.textContent = playing ? 'Pausar música' : 'Música';
+  b.textContent = playing ? 'Pausar música' : 'Escuchar música';
 }
-document.addEventListener('visibilitychange', function(){
-  if(!player || !playing) return;
-  if(document.hidden) player.pause(); else player.play().catch(function(){ playing = false; syncMusic(); });
-});
+/* Si el teléfono interrumpe el audio (llamada, otra app), el botón lo refleja. */
+player.addEventListener('pause', function(){ playing = false; syncMusic(); });
+player.addEventListener('playing', function(){ playing = true; syncMusic(); });
 
 document.getElementById('music').addEventListener('click', toggleMusic);
 envelope();
