@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- La página no puede enviar datos a ningún servidor: solo se permiten las tipografías de Google Fonts. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'unsafe-inline'; img-src 'self' data:; media-src blob:">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#FAF9F5">
@@ -269,43 +269,42 @@ document.getElementById('print').innerHTML = '<h1>Un Nuevo Comienzo · Reflexió
   return '<section><h2>' + (bi+1) + '. ' + b.title + '</h2>' + b.questions.map(function(q){ return '<p>' + q + '</p>'; }).join('') + '</section>';
 }).join('');
 
-/* ---------- música ambiental (generada en el propio navegador) ---------- */
-var audio = null, master = null, loop = null, playing = false, chordIndex = 0, nextTime = 0;
-var CHORDS = [[130.81,196.00,329.63,493.88],[110.00,164.81,261.63,392.00],[87.31,174.61,261.63,329.63],[98.00,146.83,246.94,329.63]];
-var MELODY = [523.25,587.33,659.25,783.99,880.00];
-function tone(freq, start, length, peak, attack){
-  var o = audio.createOscillator(), g = audio.createGain();
-  o.type = 'sine'; o.frequency.value = freq;
-  g.gain.setValueAtTime(0, start);
-  g.gain.linearRampToValueAtTime(peak, start + attack);
-  g.gain.linearRampToValueAtTime(0, start + length);
-  o.connect(g); g.connect(master);
-  o.start(start); o.stop(start + length + .1);
-}
-function schedule(){
-  if(audio.currentTime + 2 < nextTime) return;
-  var t = Math.max(nextTime, audio.currentTime + .05);
-  CHORDS[chordIndex++ % CHORDS.length].forEach(function(f){ tone(f, t, 10, .09, 3.5); });
-  [1.5, 4.2, 6.3].forEach(function(off){
-    if(Math.random() < .7) tone(MELODY[Math.floor(Math.random()*MELODY.length)], t + off, 3.5, .045, .08);
+/* ---------- música ambiental ----------
+   Se genera aquí mismo como un archivo de audio y se reproduce con <audio>:
+   en iPhone este tipo de reproducción suena aunque el teléfono esté en silencio. */
+var player = null, playing = false;
+function makeMusic(){
+  var rate = 22050, step = 8, chords = [[261.63,329.63,392.00,493.88],[220.00,329.63,392.00,523.25],[174.61,261.63,329.63,440.00],[196.00,293.66,392.00,493.88]];
+  var len = rate * step * chords.length, data = new Float32Array(len);
+  function tone(freq, start, length, peak, attack){
+    var from = Math.round(start * rate), count = Math.round(length * rate), rise = attack * rate;
+    for(var i = 0; i < count; i++){
+      var env = i < rise ? i / rise : (count - i) / (count - rise);
+      data[(from + i) % len] += Math.sin(2 * Math.PI * freq * i / rate) * peak * env;   /* el final enlaza con el inicio */
+    }
+  }
+  chords.forEach(function(chord, c){
+    chord.forEach(function(f){ tone(f, c * step, 10.5, .16, 2.5); });
+    [1.2, 3.6, 5.8].forEach(function(off, k){ tone(chord[(k + c) % 4] * 2, c * step + off, 3.2, .1, .06); });
   });
-  nextTime = t + 8;
+  var max = 0, i;
+  for(i = 0; i < len; i++) max = Math.max(max, Math.abs(data[i]));
+  var view = new DataView(new ArrayBuffer(44 + len * 2));
+  function text(at, t){ for(var j = 0; j < t.length; j++) view.setUint8(at + j, t.charCodeAt(j)); }
+  text(0,'RIFF'); view.setUint32(4, 36 + len * 2, true); text(8,'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36,'data'); view.setUint32(40, len * 2, true);
+  for(i = 0; i < len; i++) view.setInt16(44 + i * 2, data[i] / max * .6 * 32767, true);
+  return URL.createObjectURL(new Blob([view], {type:'audio/wav'}));
 }
 function toggleMusic(){
-  var AC = window.AudioContext || window.webkitAudioContext;
-  if(!AC) return;
-  if(!audio){
-    audio = new AC();
-    master = audio.createGain(); master.gain.value = 0; master.connect(audio.destination);
-  }
+  if(!player){ player = new Audio(makeMusic()); player.loop = true; }
   playing = !playing;
-  var now = audio.currentTime;
-  master.gain.cancelScheduledValues(now);
-  master.gain.setValueAtTime(master.gain.value, now);
-  master.gain.linearRampToValueAtTime(playing ? .5 : 0, now + 1.5);
-  clearInterval(loop);
-  if(playing){ audio.resume(); schedule(); loop = setInterval(schedule, 500); }
-  else setTimeout(function(){ if(!playing) audio.suspend(); }, 1700);
+  if(playing){
+    var started = player.play();
+    if(started) started.catch(function(){ playing = false; syncMusic(); });
+  } else player.pause();
   syncMusic();
 }
 function syncMusic(){
@@ -314,8 +313,10 @@ function syncMusic(){
   b.textContent = playing ? 'Pausar música' : 'Música';
 }
 document.addEventListener('visibilitychange', function(){
-  if(audio && playing){ document.hidden ? audio.suspend() : audio.resume(); }
+  if(!player || !playing) return;
+  if(document.hidden) player.pause(); else player.play().catch(function(){ playing = false; syncMusic(); });
 });
+
 document.getElementById('music').addEventListener('click', toggleMusic);
 envelope();
 })();
